@@ -1,0 +1,1663 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Tele-Rehab KineTele V4 | Evaluación Biomecánica y Funcional de Hombro</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- MediaPipe Pose -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
+    
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    
+    <!-- html2pdf.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+    
+    <!-- Font Awesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap');
+        body { font-family: 'Inter', sans-serif; background-color: #f8fafc; }
+        
+        .radar-container { position: relative; height: 250px; width: 100%; }
+        
+        @keyframes pulse-border {
+            0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
+            70% { box-shadow: 0 0 0 15px rgba(239, 68, 68, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+        }
+        .compensation-alert { animation: pulse-border 1.5s infinite; border-color: #ef4444 !important; }
+        
+        .backdrop-blur-md { backdrop-filter: blur(8px); }
+
+        #pdf-template { display: none; }
+    </style>
+</head>
+<body class="text-slate-800 antialiased selection:bg-blue-500 selection:text-white">
+
+<!-- MODAL DE CALIBRACIÓN -->
+<div id="calibrationModal" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/80 backdrop-blur-md transition-opacity duration-300 p-4">
+    <div class="bg-white rounded-2xl shadow-2xl p-6 sm:p-8 max-w-lg w-full text-center relative overflow-hidden">
+        <div class="absolute top-0 left-0 w-full h-2 bg-blue-600"></div>
+        <div class="w-16 h-16 bg-blue-50 text-blue-600 rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-sm">
+            <i class="fas fa-camera-retro text-3xl"></i>
+        </div>
+        <h2 class="text-xl sm:text-2xl font-bold text-slate-800 mb-2">Calibración de Sensores V4</h2>
+        <p class="text-slate-600 mb-4 text-xs sm:text-sm text-left sm:text-center leading-relaxed">
+            Para evaluar la abducción funcional (AVD) y el rango articular total con precisión, alinearemos la cámara con el giroscopio virtual de tronco.
+            <br><br>
+            <i class="fas fa-check-circle text-blue-500 mr-1"></i> Ubíquese a <b>1.5 metros</b> de la cámara.<br>
+            <i class="fas fa-check-circle text-blue-500 mr-1"></i> Asegúrese de visibilidad completa del torso y extremidades superiores.<br>
+            <span id="calibPlaneInstruction"><i class="fas fa-compass text-indigo-500 mr-1"></i> <b>Plano Frontal (0°):</b> Mantenga sus hombros paralelos frente a la cámara.</span>
+        </p>
+
+        <!-- Selector rápido de plano en calibración -->
+        <div class="mb-5 flex items-center justify-center gap-2 text-xs">
+            <span class="font-bold text-slate-600">Plano a evaluar:</span>
+            <div class="inline-flex bg-slate-100 p-1 rounded-xl border border-slate-200 font-semibold">
+                <button id="btnCalibPlaneFrontal" type="button" class="px-3 py-1 rounded-lg bg-white shadow-sm text-blue-600 font-bold transition-all">
+                    Frontal (0°)
+                </button>
+                <button id="btnCalibPlaneScapular" type="button" class="px-3 py-1 rounded-lg text-slate-500 hover:text-slate-800 transition-all">
+                    Escapular (30°)
+                </button>
+            </div>
+        </div>
+        
+        <div class="w-full bg-slate-100 rounded-full h-3.5 mb-2 overflow-hidden shadow-inner p-0.5 border border-slate-200">
+            <div id="calibProgress" class="bg-blue-600 h-full rounded-full transition-all duration-200" style="width: 0%"></div>
+        </div>
+        <p id="calibStatusText" class="text-xs font-semibold text-blue-600 mb-6 uppercase tracking-wider">Iniciando detección de postura...</p>
+        
+        <button id="btnRequestCamera" type="button" class="hidden mb-4 w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-4 rounded-xl text-sm transition-all shadow-md">
+            <i class="fas fa-video mr-2"></i> Activar Cámara / Otorgar Permisos
+        </button>
+
+        <button id="btnSkipCalib" type="button" class="text-xs text-slate-400 hover:text-slate-600 underline">Forzar Inicio (Modo Debug)</button>
+    </div>
+</div>
+
+<!-- HEADER / NAVEGACIÓN -->
+<header class="bg-white border-b border-slate-200 sticky top-0 z-40">
+    <div class="max-w-7xl mx-auto px-4 py-3 sm:py-3.5 flex justify-between items-center">
+        <div class="flex items-center gap-3">
+            <div class="w-10 h-10 bg-blue-600 text-white rounded-xl flex items-center justify-center shadow-md shadow-blue-500/20">
+                <i class="fas fa-bone text-xl"></i>
+            </div>
+            <div>
+                <h1 class="text-lg sm:text-xl font-black text-slate-800 leading-tight tracking-tight">
+                    KineTele <span class="bg-gradient-to-r from-blue-600 to-indigo-600 bg-clip-text text-transparent">V4</span>
+                </h1>
+                <p class="text-[10px] sm:text-xs text-slate-500 font-medium">Evaluación Biomecánica & Rango Funcional AVD</p>
+            </div>
+        </div>
+        
+        <div class="flex items-center gap-2">
+            <button id="btnGenerateReport" type="button" class="hidden bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all shadow-md flex items-center gap-2">
+                <i class="fas fa-file-pdf text-base"></i>
+                <span class="hidden sm:inline">Generar Ficha Clínica</span>
+                <span class="sm:hidden">Reporte</span>
+            </button>
+        </div>
+    </div>
+</header>
+
+<!-- NOTA INFORMATIVA CLÍNICA -->
+<div class="bg-amber-50 border-b border-amber-200/80 text-amber-900 p-2.5 text-xs shadow-sm">
+    <div class="max-w-7xl mx-auto px-4 flex items-center justify-center gap-2 text-center">
+        <i class="fas fa-shield-alt text-amber-600 text-sm flex-shrink-0"></i>
+        <span><b>Seguridad Clínica:</b> Realice el movimiento de abducción progresiva. Detenga la evaluación si presenta dolor agudo.</span>
+    </div>
+</div>
+
+<main class="max-w-7xl mx-auto px-4 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+    
+    <!-- PANEL IZQUIERDO: Configuración Paciente + Visión por Computadora -->
+    <div class="lg:col-span-7 flex flex-col gap-5">
+        
+        <!-- TARJETA PARÁMETROS DEL PACIENTE (Edad, Sexo, Lado, Plano y Objetivo Personalizable) -->
+        <div class="bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200">
+            <div class="flex flex-wrap justify-between items-center mb-3 gap-2">
+                <h2 class="text-xs sm:text-sm font-bold text-slate-800 uppercase tracking-wider flex items-center gap-2">
+                    <i class="fas fa-sliders-h text-blue-600"></i> Clasificación y Controles de Medición
+                </h2>
+                <div class="flex items-center gap-2">
+                    <span id="planeHeaderBadge" class="text-[10px] font-bold bg-indigo-50 text-indigo-700 px-2.5 py-0.5 rounded-full border border-indigo-200">
+                        Plano Frontal (0°)
+                    </span>
+                    <span class="text-[10px] font-semibold bg-blue-50 text-blue-700 px-2.5 py-0.5 rounded-full border border-blue-200">
+                        Cohorte Gill et al. (2020)
+                    </span>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                
+                <!-- Selector Hombro a Evaluar -->
+                <div>
+                    <label class="block text-[11px] font-bold text-slate-600 uppercase mb-1">
+                        <i class="fas fa-hand-paper text-slate-400 mr-1"></i> Lateralidad
+                    </label>
+                    <div class="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs font-semibold">
+                        <button id="btnShoulderRight" type="button" class="py-1.5 rounded-lg bg-white shadow-sm text-blue-600 font-bold transition-all text-center">
+                            Derecho
+                        </button>
+                        <button id="btnShoulderLeft" type="button" class="py-1.5 rounded-lg text-slate-500 hover:text-slate-800 transition-all text-center">
+                            Izquierdo
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Selector Plano de Evaluación (Frontal 0° vs Escapular 30°) -->
+                <div>
+                    <label class="block text-[11px] font-bold text-slate-600 uppercase mb-1">
+                        <i class="fas fa-compass text-indigo-500 mr-1"></i> Plano
+                    </label>
+                    <div class="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs font-semibold">
+                        <button id="btnPlaneFrontal" type="button" class="py-1.5 rounded-lg bg-white shadow-sm text-blue-600 font-bold transition-all text-center">
+                            Frontal
+                        </button>
+                        <button id="btnPlaneScapular" type="button" class="py-1.5 rounded-lg text-slate-500 hover:text-slate-800 transition-all text-center">
+                            Escapular
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Selector Grupo Etario -->
+                <div>
+                    <label for="selectAgeGroup" class="block text-[11px] font-bold text-slate-600 uppercase mb-1">
+                        <i class="fas fa-user-clock text-slate-400 mr-1"></i> Rango Etario
+                    </label>
+                    <select id="selectAgeGroup" class="w-full bg-slate-50 border border-slate-300 text-slate-800 text-xs rounded-xl p-2 font-medium focus:ring-2 focus:ring-blue-500 outline-none">
+                        <option value="20-29">20 - 29 años</option>
+                        <option value="30-39">30 - 39 años</option>
+                        <option value="40-49" selected>40 - 49 años</option>
+                        <option value="50-59">50 - 59 años</option>
+                        <option value="60-69">60 - 69 años</option>
+                        <option value="70-79">70 - 79 años</option>
+                        <option value="80+">80+ años</option>
+                    </select>
+                </div>
+
+                <!-- Selector Género -->
+                <div>
+                    <label for="selectGender" class="block text-[11px] font-bold text-slate-600 uppercase mb-1">
+                        <i class="fas fa-venus-mars text-slate-400 mr-1"></i> Género
+                    </label>
+                    <select id="selectGender" class="w-full bg-slate-50 border border-slate-300 text-slate-800 text-xs rounded-xl p-2 font-medium focus:ring-2 focus:ring-blue-500 outline-none">
+                        <option value="male" selected>Masculino</option>
+                        <option value="female">Femenino</option>
+                    </select>
+                </div>
+
+                <!-- Ajuste Manual / Personalizado del Objetivo de Abducción -->
+                <div>
+                    <label for="inputCustomTarget" class="block text-[11px] font-bold text-slate-600 uppercase mb-1">
+                        <i class="fas fa-edit text-slate-400 mr-1"></i> Objetivo Total (°)
+                    </label>
+                    <input type="number" id="inputCustomTarget" min="90" max="180" step="0.1" value="165.2" class="w-full bg-slate-50 border border-slate-300 text-slate-800 text-xs rounded-xl p-2 font-bold focus:ring-2 focus:ring-blue-500 outline-none text-center">
+                </div>
+
+            </div>
+
+            <!-- Guía Dinámica de Rotación de Tronco (Giroscopio Virtual para Plano Escapular) -->
+            <div id="planeGuidanceBar" class="mt-3 p-2.5 bg-indigo-50/70 rounded-xl border border-indigo-200/80 flex flex-wrap justify-between items-center gap-2 text-[11px]">
+                <div class="flex items-center gap-2 text-slate-700">
+                    <i class="fas fa-sync-alt text-indigo-600"></i>
+                    <span id="planeGuidanceText"><b>Modo Frontal (0°):</b> Posicione el torso paralelo frente a la cámara.</span>
+                </div>
+                <div class="flex items-center gap-2">
+                    <span class="text-slate-600 font-medium">Rotación Tronco (Yaw): <b id="yawAngleDisplay" class="text-indigo-700 font-bold">0°</b></span>
+                    <span id="yawAlignmentBadge" class="bg-slate-200 text-slate-600 text-[10px] font-bold px-2 py-0.5 rounded-full">
+                        Sin lectura
+                    </span>
+                </div>
+            </div>
+
+            <!-- Resumen de Metas Normativas Ajustadas -->
+            <div class="mt-2.5 p-2.5 bg-slate-50 rounded-xl border border-slate-200/80 flex flex-wrap justify-between items-center gap-2 text-[11px]">
+                <div class="flex items-center gap-1.5 text-slate-700">
+                    <i class="fas fa-bullseye text-blue-600"></i>
+                    <span>Norma Anatómica Total Cohorte: <b id="normativeExpectationLabel" class="text-blue-700 font-bold">165.2°</b></span>
+                </div>
+                <div class="flex items-center gap-1.5 text-slate-700">
+                    <i class="fas fa-star text-emerald-600"></i>
+                    <span>Tope 100% ISB (Funcional AVD): <b class="text-emerald-700 font-bold">130.0°</b></span>
+                </div>
+            </div>
+        </div>
+
+        <!-- CÁMARA Y FEEDBACK VISUAL -->
+        <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200">
+            <div class="flex flex-wrap justify-between items-center mb-3 gap-2">
+                <h2 class="text-xs sm:text-sm font-bold text-slate-800 flex items-center gap-2">
+                    <i class="fas fa-video text-slate-400"></i> Visión Artificial y Tracking de Postura
+                </h2>
+                <div class="flex items-center gap-2">
+                    <span class="bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded-md text-[10px] font-bold border border-emerald-200 flex items-center gap-1">
+                        <i class="fas fa-magic text-emerald-600"></i> Espejo Activo
+                    </span>
+                    <span id="activeShoulderBadge" class="bg-blue-100 text-blue-700 px-2 py-0.5 rounded-md text-[10px] font-bold border border-blue-200 uppercase">
+                        Hombro Derecho
+                    </span>
+                    <span id="fpsCounter" class="bg-slate-100 text-slate-600 px-2 py-0.5 rounded-md text-[10px] font-mono">0 FPS</span>
+                </div>
+            </div>
+            
+            <div class="relative rounded-xl overflow-hidden bg-slate-950 aspect-video border-4 border-slate-800 transition-all duration-300 shadow-inner flex items-center justify-center" id="videoWrapper">
+                <video id="inputVideo" class="absolute top-0 left-0 w-1 h-1 opacity-0 pointer-events-none" autoplay playsinline webkit-playsinline muted></video>
+                <canvas id="outputCanvas" class="w-full h-full object-contain cursor-crosshair" title="Haz clic o toca para fijar un punto de referencia"></canvas>
+                
+                <!-- Alerta Preventiva (2s de margen) y Confirmada de Compensación IMU Virtual -->
+                <div id="compensationAlert" class="absolute top-4 left-4 right-4 bg-amber-500/95 backdrop-blur-sm text-white px-4 py-2.5 rounded-xl shadow-lg flex flex-col gap-1.5 opacity-0 transition-opacity duration-200 z-10 border border-amber-300 pointer-events-none">
+                    <div class="flex items-center justify-between gap-2">
+                        <div class="flex items-center gap-2.5">
+                            <i class="fas fa-exclamation-triangle text-xl animate-bounce"></i>
+                            <div>
+                                <p id="compAlertTitle" class="font-bold text-xs sm:text-sm">Alinee su tronco</p>
+                                <p id="compAlertDesc" class="text-[10px] sm:text-xs opacity-95">Inclinación lateral superior a 12°. Ajuste su postura.</p>
+                            </div>
+                        </div>
+                        <span id="compAlertBadge" class="bg-slate-900/80 text-amber-200 text-[10px] font-mono font-bold px-2 py-1 rounded-lg shadow-sm whitespace-nowrap">2.0s</span>
+                    </div>
+                    <div class="w-full bg-black/20 h-1 rounded-full overflow-hidden">
+                        <div id="compAlertProgressBar" class="bg-white h-1 rounded-full transition-all duration-75" style="width: 0%"></div>
+                    </div>
+                </div>
+
+                <!-- HUD Giroscopio Virtual en Vivo (Esquina Inferior Izquierda del Video) -->
+                <div id="gyroHudOverlay" class="absolute bottom-3 left-3 bg-slate-900/80 backdrop-blur-sm text-white px-3 py-1.5 rounded-xl border border-slate-700/80 flex items-center gap-3 text-[10px] sm:text-[11px] z-10 pointer-events-none">
+                    <div class="flex items-center gap-1.5">
+                        <span id="hudYawDot" class="w-2 h-2 rounded-full bg-slate-400"></span>
+                        <span class="text-slate-300">Rotación (Yaw):</span>
+                        <b id="hudYawVal" class="text-white font-mono">0°</b>
+                        <span id="hudYawTarget" class="text-slate-400 text-[9px]">(Obj: 0°)</span>
+                    </div>
+                    <span class="text-slate-600">|</span>
+                    <div class="flex items-center gap-1">
+                        <span class="text-slate-300">Inclinación:</span>
+                        <b id="hudRollVal" class="text-white font-mono">0°</b>
+                        <span class="text-slate-400 text-[9px]">(Lím: 12°)</span>
+                    </div>
+                </div>
+                
+                <!-- Pantalla de Carga de Cámara -->
+                <div id="cameraLoading" class="absolute inset-0 flex flex-col items-center justify-center bg-slate-900 text-white z-0 p-4 text-center">
+                    <i class="fas fa-circle-notch fa-spin text-4xl text-blue-500 mb-3"></i>
+                    <p class="text-sm font-semibold">Inicializando MediaPipe AI Engine...</p>
+                    <p class="text-xs text-slate-400 mt-1">Conceda permisos de cámara para activar el sensor biomecánico.</p>
+                </div>
+            </div>
+
+            <!-- Barra de Control y Leyenda de Trayectoria del Dedo Índice y Punto de Referencia -->
+            <div class="mt-3 p-2.5 bg-slate-50 rounded-xl border border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div class="flex flex-wrap items-center gap-2">
+                    <button id="btnToggleTrace" type="button" class="bg-cyan-600 hover:bg-cyan-700 text-white px-2.5 py-1 rounded-lg font-bold transition-all flex items-center gap-1.5 shadow-sm">
+                        <i class="fas fa-route"></i> <span id="traceToggleText">Trazo Índice: ON</span>
+                    </button>
+                    <button id="btnClearPinnedPoint" type="button" class="hidden bg-rose-100 hover:bg-rose-200 text-rose-700 border border-rose-300 px-2.5 py-1 rounded-lg font-bold transition-all flex items-center gap-1.5">
+                        <i class="fas fa-times-circle"></i> Quitar Punto Ref.
+                    </button>
+                    <span class="text-slate-600 font-medium">
+                        Variación trayecto: <b id="metricPathVariation" class="text-slate-800">0%</b>
+                    </span>
+                </div>
+                <div class="flex flex-wrap items-center gap-3 text-[10px] font-semibold text-slate-600">
+                    <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-cyan-500 inline-block"></span> Fluido</span>
+                    <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block"></span> Variación leve</span>
+                    <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-red-500 inline-block"></span> Irregular / Temblor</span>
+                    <span class="flex items-center gap-1 text-rose-600"><i class="fas fa-crosshairs"></i> Clic en video: Fijar punto</span>
+                </div>
+            </div>
+            
+            <!-- Controles de Grabación -->
+            <div class="mt-3 flex gap-2">
+                <button id="btnRecord" type="button" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-3 rounded-xl font-bold shadow-md transition-all flex justify-center items-center gap-2 text-sm sm:text-base disabled:opacity-50 disabled:cursor-not-allowed">
+                    <i class="fas fa-play-circle text-lg sm:text-xl"></i> Iniciar Evaluación
+                </button>
+                <button id="btnReset" type="button" title="Reiniciar Evaluación" class="bg-slate-200 hover:bg-slate-300 text-slate-700 px-4 py-3 rounded-xl font-bold shadow-sm transition-all">
+                    <i class="fas fa-redo"></i>
+                </button>
+            </div>
+        </div>
+
+    </div>
+
+    <!-- PANEL DERECHO: Dashboard Biomecánico Adaptativo -->
+    <div class="lg:col-span-5 flex flex-col gap-5">
+        
+        <!-- TARJETA ISB FUNCIONAL AVD -->
+        <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 text-center relative overflow-hidden">
+            <div class="absolute top-0 right-0 p-4 opacity-10">
+                <i class="fas fa-heartbeat text-slate-800 text-6xl"></i>
+            </div>
+            <h3 class="text-xs font-bold text-slate-500 uppercase tracking-widest mb-1">Índice de Salud Biomecánica (ISB)</h3>
+            <p class="text-[11px] text-slate-400 mb-3">ROM 100% alcanzado al cumplir umbral AVD (130°)</p>
+            
+            <div class="flex justify-center items-end gap-1 relative z-10">
+                <span id="isbScore" class="text-5xl sm:text-6xl font-black tracking-tighter text-slate-800 transition-colors duration-500">0</span>
+                <span class="text-base text-slate-400 font-bold mb-2">/100</span>
+            </div>
+            
+            <div id="trafficLight" class="mt-3 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-100 font-semibold text-xs transition-colors duration-500">
+                <div class="w-2.5 h-2.5 rounded-full bg-slate-300" id="tlIndicator"></div>
+                <span id="tlText">Esperando Evaluación</span>
+            </div>
+        </div>
+
+        <!-- TARJETA MÉTRICAS CLAVE (Diferenciación Rango Total vs Funcional) -->
+        <div class="grid grid-cols-3 gap-3">
+            <div class="bg-white p-3 rounded-2xl border border-slate-200 shadow-sm text-center">
+                <p class="text-[10px] text-slate-500 uppercase font-bold mb-0.5">ROM Total Máx</p>
+                <p class="text-lg sm:text-xl font-black text-blue-600"><span id="metricRom">0</span>°</p>
+                <p class="text-[9px] text-slate-400 mt-0.5">Norma etaria: <span id="metricTargetRom">165.2°</span></p>
+            </div>
+            <div class="bg-white p-3 rounded-2xl border border-slate-200 shadow-sm text-center">
+                <p class="text-[10px] text-slate-500 uppercase font-bold mb-0.5">Velocidad</p>
+                <p class="text-lg sm:text-xl font-black text-amber-500"><span id="metricVel">0</span><span class="text-[10px] font-normal text-slate-400">°/s</span></p>
+                <p class="text-[9px] text-slate-400 mt-0.5">Norma: ~90°/s</p>
+            </div>
+            <div class="bg-white p-3 rounded-2xl border border-slate-200 shadow-sm text-center">
+                <p class="text-[10px] text-slate-500 uppercase font-bold mb-0.5">Suavidad</p>
+                <p class="text-lg sm:text-xl font-black text-emerald-500"><span id="metricJerk">0</span><span class="text-[10px] font-normal text-slate-400">%</span></p>
+                <p class="text-[9px] text-slate-400 mt-0.5">Inv. Jerk</p>
+            </div>
+        </div>
+
+        <!-- TARJETA UMBRAL FUNCIONAL AVD (130°) -->
+        <div id="adlCard" class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+                <div id="adlIconBg" class="w-10 h-10 rounded-xl bg-slate-100 text-slate-400 flex items-center justify-center text-lg flex-shrink-0">
+                    <i class="fas fa-walking"></i>
+                </div>
+                <div>
+                    <h4 class="text-xs font-bold text-slate-800">Rango Funcional AVD (Tope 130°)</h4>
+                    <p id="adlStatusText" class="text-[11px] text-slate-500">Mínimo 130° para considerar función cotidiana al 100%.</p>
+                </div>
+            </div>
+            <span id="adlBadge" class="bg-slate-100 text-slate-500 text-[10px] font-bold px-2.5 py-1 rounded-full border border-slate-200 text-center whitespace-nowrap">
+                No alcanzado
+            </span>
+        </div>
+
+        <!-- TARJETA DESCOMPOSICIÓN ESCAPULOHUMERAL (2:1) -->
+        <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 relative overflow-hidden">
+            <div class="flex justify-between items-center mb-2">
+                <h3 class="font-bold text-slate-800 text-xs sm:text-sm flex items-center gap-1.5">
+                    <i class="fas fa-bone text-blue-500"></i> Ritmo Escapulohumeral (Relación 2:1)
+                </h3>
+                <span id="phaseBadge" class="bg-blue-50 text-blue-700 text-[10px] font-bold px-2 py-0.5 rounded-full border border-blue-200">
+                    Sin Inicio (0°)
+                </span>
+            </div>
+            <p class="text-[11px] text-slate-500 mb-3">
+                Desglose analítico entre articulación Glenohumeral (~120°) y Escapulotorácica (~60°).
+            </p>
+
+            <!-- Barra Aporte Proporcional -->
+            <div class="mb-3">
+                <div class="flex flex-wrap justify-between text-[11px] font-bold mb-1 gap-y-1">
+                    <span class="text-blue-600 flex items-center gap-1">
+                        <i class="fas fa-circle text-[8px]"></i> GH (Azul): <span id="ghDegrees">0°</span> 
+                        <span class="text-slate-400 font-normal text-[10px]">(Máx: <span id="ghMaxDegrees" class="font-bold text-blue-600">0°</span>)</span>
+                    </span>
+                    <span class="text-emerald-600 flex items-center gap-1">
+                        <i class="fas fa-circle text-[8px]"></i> ET (Verde): <span id="stDegrees">0°</span> 
+                        <span class="text-slate-400 font-normal text-[10px]">(Máx: <span id="stMaxDegrees" class="font-bold text-emerald-600">0°</span>)</span>
+                    </span>
+                </div>
+                <div class="w-full bg-slate-100 h-3 rounded-full overflow-hidden flex p-0.5 shadow-inner border border-slate-200">
+                    <div id="ghBar" class="bg-blue-500 h-full rounded-l-full transition-all duration-300" style="width: 50%"></div>
+                    <div id="stBar" class="bg-emerald-500 h-full rounded-r-full transition-all duration-300" style="width: 50%"></div>
+                </div>
+            </div>
+
+            <!-- Fases Biomecánicas Dropdown -->
+            <details class="text-[11px] text-slate-600 bg-slate-50 rounded-xl p-2.5 border border-slate-200/80 cursor-pointer group">
+                <summary class="font-semibold text-slate-700 flex justify-between items-center select-none">
+                    <span><i class="fas fa-info-circle text-blue-500 mr-1"></i> Descomposición por Fases del Movimiento</span>
+                    <i class="fas fa-chevron-down text-[10px] transition-transform group-open:rotate-180"></i>
+                </summary>
+                <div class="mt-2 pt-2 border-t border-slate-200 space-y-1 text-[10px] text-slate-600 leading-relaxed">
+                    <p><b>Fase 1 (0° a 60°):</b> Movimiento puramente <i>Glenohumeral</i>. Supraespinoso (primeros 15°) y deltoides medio. Escápula estable.</p>
+                    <p><b>Fase 2 (60° a 120°):</b> Entrada del ritmo escapulohumeral (2:1). Rotación superior de la escápula. Rotación externa del húmero para superar el tope acromial.</p>
+                    <p><b>Fase 3 (120° a 180°):</b> Límite articular alcanzado. Involucra inclinación lateral de tronco o participación de la columna vertebral.</p>
+                </div>
+            </details>
+        </div>
+
+        <!-- TARJETA RADAR DE FIRMA DE MOVIMIENTO -->
+        <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex-1 flex flex-col">
+            <h3 class="font-bold text-slate-800 mb-0.5 text-xs sm:text-sm">Firma de Movimiento Biomecánico</h3>
+            <p class="text-[11px] text-slate-500 mb-2">Comparativa contra norma de cohorte (<span id="radarBaselineLabel">40-49 años, Masculino, Derecho</span>)</p>
+            <div class="radar-container flex-1">
+                <canvas id="radarChart"></canvas>
+            </div>
+        </div>
+
+    </div>
+</main>
+
+<!-- PLANTILLA PDF OCULTA PARA IMPRESIÓN CLÍNICA -->
+<div id="pdf-template">
+    <div id="pdf-content" style="width: 800px; padding: 40px; background: white; font-family: 'Inter', Helvetica, Arial, sans-serif; color: #1e293b;">
+        
+        <!-- Encabezado Ficha -->
+        <div style="border-bottom: 3px solid #2563eb; padding-bottom: 16px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: flex-end;">
+            <div>
+                <h1 style="margin: 0; font-size: 24px; font-weight: 800; color: #0f172a;">Informe de Triaje Kinesiológico y Funcional</h1>
+                <p style="margin: 4px 0 0 0; font-size: 12px; color: #64748b;">Plataforma Tele-Rehab KineTele V4 | Cohorte Gill et al. (2020)</p>
+            </div>
+            <div style="text-align: right; font-size: 11px; color: #475569;">
+                <p style="margin: 2px 0;"><strong>Fecha:</strong> <span id="pdfDate"></span></p>
+                <p style="margin: 2px 0;"><strong>Plano:</strong> <span id="pdfPlane" style="font-weight:bold; color:#4f46e5;">Plano Frontal (0°)</span></p>
+                <p style="margin: 2px 0;"><strong>Hombro Evaluado:</strong> <span id="pdfSide" style="font-weight:bold; color:#2563eb;">Derecho</span></p>
+            </div>
+        </div>
+
+        <!-- Parámetros Paciente -->
+        <div style="background-color: #eff6ff; border: 1px solid #bfdbfe; padding: 12px 16px; border-radius: 8px; margin-bottom: 20px; display: flex; justify-content: space-between; font-size: 12px;">
+            <div><strong>Grupo Etario:</strong> <span id="pdfAgeGroup">40 - 49 años</span></div>
+            <div><strong>Género:</strong> <span id="pdfGender">Masculino</span></div>
+            <div><strong>Norma Anatómica Cohorte:</strong> <span id="pdfNormativeExp" style="font-weight:bold; color:#1d4ed8;">165.2°</span></div>
+            <div><strong>Umbral Funcional AVD (Tope 100%):</strong> <span style="font-weight:bold; color:#047857;">130.0°</span></div>
+        </div>
+
+        <!-- Resumen de Métricas -->
+        <div style="background-color: #f8fafc; padding: 16px; border-radius: 8px; margin-bottom: 20px; border: 1px solid #e2e8f0;">
+            <h2 style="margin: 0 0 10px 0; font-size: 15px; font-weight: 700; color: #0f172a;">Resultados Biomecánicos Obtenidos</h2>
+            <table style="width: 100%; border-collapse: collapse; font-size: 12px;">
+                <thead>
+                    <tr style="background-color: #cbd5e1;">
+                        <th style="padding: 8px; border: 1px solid #94a3b8; text-align: left;">Métrica Kinesiométrica</th>
+                        <th style="padding: 8px; border: 1px solid #94a3b8; text-align: center;">Resultado</th>
+                        <th style="padding: 8px; border: 1px solid #94a3b8; text-align: center;">Referencia y Criterio</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td style="padding: 8px; border: 1px solid #e2e8f0;"><strong>Índice Salud Biomecánica (ISB)</strong></td>
+                        <td style="padding: 8px; border: 1px solid #e2e8f0; text-align: center; font-weight: bold; font-size: 14px;" id="pdfIsb">0/100</td>
+                        <td style="padding: 8px; border: 1px solid #e2e8f0; text-align: center; color:#64748b;">&gt; 80/100 (Suficiencia AVD)</td>
+                    </tr>
+                    <tr>
+                        <td style="padding: 8px; border: 1px solid #e2e8f0;">ROM Total Máximo Registrado</td>
+                        <td style="padding: 8px; border: 1px solid #e2e8f0; text-align: center; font-weight: bold;" id="pdfRom">0°</td>
+                        <td style="padding: 8px; border: 1px solid #e2e8f0; text-align: center; color:#64748b;" id="pdfRomRef">Expectativa Cohorte: 165.2°</td>
+                    </tr>
+                    <tr>
+                        <td style="padding: 8px; border: 1px solid #e2e8f0;">Autonomía Funcional AVD (130°)</td>
+                        <td style="padding: 8px; border: 1px solid #e2e8f0; text-align: center;" id="pdfAdlStatus">Déficit (&lt;130°)</td>
+                        <td style="padding: 8px; border: 1px solid #e2e8f0; text-align: center; color:#64748b;">Tope 100% para AVD Cotidianas</td>
+                    </tr>
+                    <tr>
+                        <td style="padding: 8px; border: 1px solid #e2e8f0;">Velocidad Angular Máxima</td>
+                        <td style="padding: 8px; border: 1px solid #e2e8f0; text-align: center;" id="pdfVel">0 °/s</td>
+                        <td style="padding: 8px; border: 1px solid #e2e8f0; text-align: center; color:#64748b;">~ 90 °/s</td>
+                    </tr>
+                    <tr>
+                        <td style="padding: 8px; border: 1px solid #e2e8f0;">Índice de Suavidad (Inv. Jerk)</td>
+                        <td style="padding: 8px; border: 1px solid #e2e8f0; text-align: center;" id="pdfJerk">0%</td>
+                        <td style="padding: 8px; border: 1px solid #e2e8f0; text-align: center; color:#64748b;">&gt; 85%</td>
+                    </tr>
+                    <tr>
+                        <td style="padding: 8px; border: 1px solid #e2e8f0;">Variación de Trayectoria (Dedo Índice)</td>
+                        <td style="padding: 8px; border: 1px solid #e2e8f0; text-align: center;" id="pdfPathVar">0%</td>
+                        <td style="padding: 8px; border: 1px solid #e2e8f0; text-align: center; color:#64748b;">&lt; 25% (Trayecto Fluido)</td>
+                    </tr>
+                    <tr>
+                        <td style="padding: 8px; border: 1px solid #e2e8f0;">Alineación Rotacional de Tronco (Plano)</td>
+                        <td style="padding: 8px; border: 1px solid #e2e8f0; text-align: center;" id="pdfYawSummary">0° (Frontal)</td>
+                        <td style="padding: 8px; border: 1px solid #e2e8f0; text-align: center; color:#64748b;" id="pdfYawRef">Objetivo: 0° ± 12°</td>
+                    </tr>
+                    <tr>
+                        <td style="padding: 8px; border: 1px solid #e2e8f0;">Compensación Lateral de Tronco</td>
+                        <td style="padding: 8px; border: 1px solid #e2e8f0; text-align: center;" id="pdfComp">Ausente</td>
+                        <td style="padding: 8px; border: 1px solid #e2e8f0; text-align: center; color:#64748b;">&lt; 12° Inclinación Lateral (≤ 2s)</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <!-- Descomposición Escapulohumeral -->
+        <div style="background-color: #f1f5f9; padding: 16px; border-radius: 8px; border-left: 4px solid #2563eb; margin-bottom: 20px;">
+            <h2 style="margin: 0 0 8px 0; font-size: 14px; font-weight: 700; color: #1e293b;">Ritmo Escapulohumeral (Descomposición 2:1)</h2>
+            <table style="width: 100%; border-collapse: collapse; font-size: 12px; background: white;">
+                <thead>
+                    <tr style="background-color: #eff6ff;">
+                        <th style="padding: 6px 8px; border: 1px solid #bfdbfe; text-align: left;">Articulación Componente</th>
+                        <th style="padding: 6px 8px; border: 1px solid #bfdbfe; text-align: center;">Grados Registrados</th>
+                        <th style="padding: 6px 8px; border: 1px solid #bfdbfe; text-align: center;">Proporción Normativa</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td style="padding: 6px 8px; border: 1px solid #e2e8f0;"><strong>Glenohumeral (GH)</strong></td>
+                        <td style="padding: 6px 8px; border: 1px solid #e2e8f0; text-align: center; font-weight: bold; color: #2563eb;" id="pdfGhDeg">0°</td>
+                        <td style="padding: 6px 8px; border: 1px solid #e2e8f0; text-align: center; color: #64748b;">Relación 2:1 (~120° máx)</td>
+                    </tr>
+                    <tr>
+                        <td style="padding: 6px 8px; border: 1px solid #e2e8f0;"><strong>Escapulotorácica (ET)</strong></td>
+                        <td style="padding: 6px 8px; border: 1px solid #e2e8f0; text-align: center; font-weight: bold; color: #059669;" id="pdfStDeg">0°</td>
+                        <td style="padding: 6px 8px; border: 1px solid #e2e8f0; text-align: center; color: #64748b;">Relación 2:1 (~60° máx)</td>
+                    </tr>
+                    <tr>
+                        <td style="padding: 6px 8px; border: 1px solid #e2e8f0;"><strong>Fase Alcanzada</strong></td>
+                        <td style="padding: 6px 8px; border: 1px solid #e2e8f0; text-align: center; font-weight: bold;" id="pdfPhaseName" colspan="2">Sin inicio</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <!-- Interpretación Clínica Automatizada -->
+        <h2 style="margin: 0 0 8px 0; font-size: 15px; font-weight: 700; color: #0f172a;">Interpretación Kinesiológica Diferencial</h2>
+        <div id="pdfInterpretationBox" style="padding: 14px; border-left: 4px solid #94a3b8; background: #f8fafc; border-radius: 4px; margin-bottom: 30px; font-size: 12px; line-height: 1.6;">
+        </div>
+
+        <!-- Firmas -->
+        <div style="margin-top: 50px; display: flex; justify-content: space-around;">
+            <div style="text-align: center;">
+                <div style="border-bottom: 1px solid #94a3b8; width: 180px; height: 30px;"></div>
+                <p style="margin: 6px 0 0 0; font-size: 11px; font-weight: bold;">Firma del Paciente</p>
+            </div>
+            <div style="text-align: center;">
+                <div style="border-bottom: 1px solid #94a3b8; width: 180px; height: 30px;"></div>
+                <p style="margin: 6px 0 0 0; font-size: 11px; font-weight: bold;">Kinesiólogo Evaluador</p>
+                <p style="margin: 0; font-size: 9px; color: #64748b;">Registro Profesional / RUT</p>
+            </div>
+        </div>
+        
+    </div>
+</div>
+
+<script>
+    /**
+     * TABLA DE DATOS NORMATIVOS (Gill et al. 2020)
+     * Abducción activa de hombro estratificada por Edad, Género y Lado (Derecho vs Izquierdo)
+     */
+    const NORMATIVE_DATA = {
+        '20-29': {
+            male:   { right: 161.8, left: 161.9 },
+            female: { right: 165.9, left: 165.6 }
+        },
+        '30-39': {
+            male:   { right: 165.35, left: 164.25 },
+            female: { right: 165.3, left: 164.05 }
+        },
+        '40-49': {
+            male:   { right: 165.2, left: 161.9 },
+            female: { right: 161.8, left: 159.1 }
+        },
+        '50-59': {
+            male:   { right: 162.2, left: 160.45 },
+            female: { right: 158.6, left: 156.35 }
+        },
+        '60-69': {
+            male:   { right: 154.85, left: 152.9 },
+            female: { right: 149.3, left: 148.8 }
+        },
+        '70-79': {
+            male:   { right: 145.1, left: 143.15 },
+            female: { right: 143.35, left: 142.0 }
+        },
+        '80+': {
+            male:   { right: 134.0, left: 133.35 },
+            female: { right: 128.9, left: 131.0 }
+        }
+    };
+
+    // Umbral de Abducción Funcional para Actividades de la Vida Diaria (AVD)
+    const ADL_FUNCTIONAL_THRESHOLD = 130.0;
+
+    // Ángulo anatómico estándar del Plano Escapular respecto al Plano Frontal
+    const SCAPULAR_PLANE_YAW_DEG = 30.0;
+    const YAW_TOLERANCE_DEG = 12.0;
+
+    // Parámetros de Compensación Lateral de Tronco (Umbral 12° y Ventana de Gracia 2.0s)
+    const TRUNK_TILT_THRESHOLD_DEG = 12.0;
+    const COMPENSATION_GRACE_PERIOD_MS = 2000;
+
+    // Variables de Estado
+    let selectedSide = 'right'; // 'right' o 'left'
+    let selectedPlane = 'frontal'; // 'frontal' (0°) o 'scapular' (30°)
+    let selectedAgeGroup = '40-49';
+    let selectedGender = 'male';
+    let targetNormRom = NORMATIVE_DATA['40-49']['male']['right'];
+
+    let isCalibrated = false;
+    let calibrationFrames = 0;
+    const requiredCalibrationFrames = 60; // ~2 segundos a 30 FPS
+    
+    let isRecording = false;
+    let showTrajectory = true;
+    let pinnedPoint = null; // Punto de referencia fijado con puntero { x, y } normalizado (0..1)
+    let compensationStartTime = null;
+    
+    // Almacenamiento de métricas
+    let currentMetrics = {
+        rom: 0,
+        maxRom: 0,
+        gh: 0,
+        maxGh: 0,
+        st: 0,
+        maxSt: 0,
+        velocities: [],
+        maxVelocity: 0,
+        smoothness: 100,
+        isb: 0,
+        compensationFlagged: false,
+        yawDeg: 0,
+        rollDeg: 0,
+        yawSamples: [],
+        fingerTrajectory: [],
+        pathVariation: 0
+    };
+    
+    // Variables para cálculos temporales
+    let lastAngle = null;
+    let lastTime = null;
+    let frameCount = 0;
+    let lastFPSCalcTime = performance.now();
+    
+    // Elementos del DOM
+    const videoElement = document.getElementById('inputVideo');
+    const canvasElement = document.getElementById('outputCanvas');
+    const canvasCtx = canvasElement.getContext('2d');
+    const wrapper = document.getElementById('videoWrapper');
+    const btnRequestCam = document.getElementById('btnRequestCamera');
+
+    // Controles de Clasificación
+    const btnShoulderRight = document.getElementById('btnShoulderRight');
+    const btnShoulderLeft = document.getElementById('btnShoulderLeft');
+    const btnPlaneFrontal = document.getElementById('btnPlaneFrontal');
+    const btnPlaneScapular = document.getElementById('btnPlaneScapular');
+    const btnCalibPlaneFrontal = document.getElementById('btnCalibPlaneFrontal');
+    const btnCalibPlaneScapular = document.getElementById('btnCalibPlaneScapular');
+    const selectAgeGroup = document.getElementById('selectAgeGroup');
+    const selectGender = document.getElementById('selectGender');
+    const inputCustomTarget = document.getElementById('inputCustomTarget');
+
+    // Botones de Acción
+    const btnRecord = document.getElementById('btnRecord');
+    const btnReset = document.getElementById('btnReset');
+    const btnSkipCalib = document.getElementById('btnSkipCalib');
+    const btnGenReport = document.getElementById('btnGenerateReport');
+    const btnToggleTrace = document.getElementById('btnToggleTrace');
+    const btnClearPinnedPoint = document.getElementById('btnClearPinnedPoint');
+
+    // Configurar Canvas resizable
+    function resizeCanvas() {
+        canvasElement.width = wrapper.clientWidth;
+        canvasElement.height = wrapper.clientHeight;
+    }
+    window.addEventListener('resize', resizeCanvas);
+
+    // Sincronización de Parámetros Normativos (Edad, Sexo, Lado)
+    function syncNormativeTarget(updateInput = true) {
+        const cohortVal = NORMATIVE_DATA[selectedAgeGroup][selectedGender][selectedSide];
+        if (updateInput) {
+            targetNormRom = cohortVal;
+            inputCustomTarget.value = cohortVal;
+        } else {
+            const parsed = parseFloat(inputCustomTarget.value);
+            targetNormRom = (!isNaN(parsed) && parsed >= 60 && parsed <= 180) ? parsed : cohortVal;
+        }
+
+        const sideText = selectedSide === 'right' ? 'Derecho' : 'Izquierdo';
+        const genderText = selectedGender === 'male' ? 'Masculino' : 'Femenino';
+
+        document.getElementById('normativeExpectationLabel').innerText = `${targetNormRom.toFixed(1)}°`;
+        document.getElementById('metricTargetRom').innerText = `${targetNormRom.toFixed(1)}°`;
+        document.getElementById('activeShoulderBadge').innerText = `Hombro ${sideText}`;
+        document.getElementById('radarBaselineLabel').innerText = `${selectedAgeGroup} años, ${genderText}, ${sideText}`;
+
+        updatePlaneGuidanceUI();
+        updateDashboard();
+    }
+
+    function updatePlaneGuidanceUI() {
+        const isScapular = selectedPlane === 'scapular';
+        const targetYaw = isScapular ? SCAPULAR_PLANE_YAW_DEG : 0;
+        const turnDirection = selectedSide === 'right' ? 'izquierda' : 'derecha';
+
+        document.getElementById('planeHeaderBadge').innerText = isScapular ? 'Plano Escapular (30°)' : 'Plano Frontal (0°)';
+        document.getElementById('hudYawTarget').innerText = `(Obj: ${targetYaw}°)`;
+
+        if (isScapular) {
+            document.getElementById('planeGuidanceText').innerHTML = `<b>Modo Escapular (30°):</b> Gire su torso ~30° hacia la <b>${turnDirection}</b> para que el plano escapular quede paralelo a la cámara.`;
+            document.getElementById('calibPlaneInstruction').innerHTML = `<i class="fas fa-compass text-indigo-500 mr-1"></i> <b>Plano Escapular (30°):</b> Gire su torso ~30° hacia la <b>${turnDirection}</b> respecto a la cámara.`;
+        } else {
+            document.getElementById('planeGuidanceText').innerHTML = `<b>Modo Frontal (0°):</b> Posicione el torso paralelo frente a la cámara.`;
+            document.getElementById('calibPlaneInstruction').innerHTML = `<i class="fas fa-compass text-indigo-500 mr-1"></i> <b>Plano Frontal (0°):</b> Mantenga sus hombros paralelos frente a la cámara.`;
+        }
+    }
+
+    function setEvaluationPlane(plane) {
+        selectedPlane = plane;
+        const activeBtnClass = 'py-1.5 rounded-lg bg-white shadow-sm text-blue-600 font-bold transition-all text-center';
+        const inactiveBtnClass = 'py-1.5 rounded-lg text-slate-500 hover:text-slate-800 transition-all text-center';
+        const activeCalibClass = 'px-3 py-1 rounded-lg bg-white shadow-sm text-blue-600 font-bold transition-all';
+        const inactiveCalibClass = 'px-3 py-1 rounded-lg text-slate-500 hover:text-slate-800 transition-all';
+
+        if (plane === 'frontal') {
+            btnPlaneFrontal.className = activeBtnClass;
+            btnPlaneScapular.className = inactiveBtnClass;
+            btnCalibPlaneFrontal.className = activeCalibClass;
+            btnCalibPlaneScapular.className = inactiveCalibClass;
+        } else {
+            btnPlaneScapular.className = activeBtnClass;
+            btnPlaneFrontal.className = inactiveBtnClass;
+            btnCalibPlaneScapular.className = activeCalibClass;
+            btnCalibPlaneFrontal.className = inactiveCalibClass;
+        }
+        updatePlaneGuidanceUI();
+    }
+
+    // Eventos de Selectores
+    btnShoulderRight.addEventListener('click', () => {
+        selectedSide = 'right';
+        btnShoulderRight.className = 'py-1.5 rounded-lg bg-white shadow-sm text-blue-600 font-bold transition-all text-center';
+        btnShoulderLeft.className = 'py-1.5 rounded-lg text-slate-500 hover:text-slate-800 transition-all text-center';
+        syncNormativeTarget(true);
+    });
+
+    btnShoulderLeft.addEventListener('click', () => {
+        selectedSide = 'left';
+        btnShoulderLeft.className = 'py-1.5 rounded-lg bg-white shadow-sm text-blue-600 font-bold transition-all text-center';
+        btnShoulderRight.className = 'py-1.5 rounded-lg text-slate-500 hover:text-slate-800 transition-all text-center';
+        syncNormativeTarget(true);
+    });
+
+    btnPlaneFrontal.addEventListener('click', () => setEvaluationPlane('frontal'));
+    btnPlaneScapular.addEventListener('click', () => setEvaluationPlane('scapular'));
+    btnCalibPlaneFrontal.addEventListener('click', () => setEvaluationPlane('frontal'));
+    btnCalibPlaneScapular.addEventListener('click', () => setEvaluationPlane('scapular'));
+
+    selectAgeGroup.addEventListener('change', (e) => {
+        selectedAgeGroup = e.target.value;
+        syncNormativeTarget(true);
+    });
+
+    selectGender.addEventListener('change', (e) => {
+        selectedGender = e.target.value;
+        syncNormativeTarget(true);
+    });
+
+    inputCustomTarget.addEventListener('input', () => {
+        syncNormativeTarget(false);
+    });
+
+    // Toggle trazo dedo índice
+    btnToggleTrace.addEventListener('click', () => {
+        showTrajectory = !showTrajectory;
+        const label = document.getElementById('traceToggleText');
+        if (showTrajectory) {
+            label.innerText = 'Trazo Índice: ON';
+            btnToggleTrace.className = 'bg-cyan-600 hover:bg-cyan-700 text-white px-2.5 py-1 rounded-lg font-bold transition-all flex items-center gap-1.5 shadow-sm';
+        } else {
+            label.innerText = 'Trazo Índice: OFF';
+            btnToggleTrace.className = 'bg-slate-300 hover:bg-slate-400 text-slate-700 px-2.5 py-1 rounded-lg font-bold transition-all flex items-center gap-1.5';
+        }
+    });
+
+    // Fijar o reubicar punto de referencia al hacer clic o tocar sobre el visor de video
+    canvasElement.addEventListener('click', (e) => {
+        const rect = canvasElement.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+        const normX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+        const normY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+        pinnedPoint = { x: normX, y: normY };
+        btnClearPinnedPoint.classList.remove('hidden');
+    });
+
+    btnClearPinnedPoint.addEventListener('click', () => {
+        pinnedPoint = null;
+        btnClearPinnedPoint.classList.add('hidden');
+    });
+
+    // Gráfico Radar
+    const ctxRadar = document.getElementById('radarChart').getContext('2d');
+    const radarChart = new Chart(ctxRadar, {
+        type: 'radar',
+        data: {
+            labels: ['ROM vs Cohorte', 'Velocidad Angular', 'Suavidad (Inv. Jerk)'],
+            datasets: [
+                {
+                    label: 'Evaluación Actual',
+                    data: [0, 0, 0],
+                    backgroundColor: 'rgba(37, 99, 235, 0.2)',
+                    borderColor: 'rgba(37, 99, 235, 1)',
+                    pointBackgroundColor: 'rgba(37, 99, 235, 1)',
+                    borderWidth: 2,
+                    pointRadius: 4
+                },
+                {
+                    label: 'Norma Cohorte (100%)',
+                    data: [100, 100, 100],
+                    backgroundColor: 'rgba(16, 185, 129, 0.1)',
+                    borderColor: 'rgba(16, 185, 129, 0.6)',
+                    borderWidth: 1,
+                    borderDash: [5, 5],
+                    pointRadius: 0
+                }
+            ]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {
+                r: {
+                    angleLines: { color: 'rgba(0, 0, 0, 0.1)' },
+                    grid: { color: 'rgba(0, 0, 0, 0.1)' },
+                    pointLabels: {
+                        font: { family: 'Inter', size: 10, weight: 'bold' },
+                        color: '#64748b'
+                    },
+                    min: 0,
+                    max: 100,
+                    ticks: { display: false }
+                }
+            },
+            plugins: {
+                legend: { position: 'bottom', labels: { font: { family: 'Inter', size: 10 }, usePointStyle: true, boxWidth: 8 } }
+            }
+        }
+    });
+
+    // Calcula el ángulo interior entre 3 puntos (Cadera, Hombro, Codo)
+    function calculateAngle(a, b, c) {
+        const radians = Math.atan2(c.y - b.y, c.x - b.x) - Math.atan2(a.y - b.y, a.x - b.x);
+        let angle = Math.abs(radians * 180.0 / Math.PI);
+        if (angle > 180.0) {
+            angle = 360 - angle;
+        }
+        return angle;
+    }
+
+    // Giroscopio Virtual 3D: Calcula Rotación Axial (Yaw) e Inclinación Lateral (Roll)
+    function evaluateTrunkGyroscope(lShoulder, rShoulder, worldLandmarks) {
+        const sL = (worldLandmarks && worldLandmarks[11]) ? worldLandmarks[11] : lShoulder;
+        const sR = (worldLandmarks && worldLandmarks[12]) ? worldLandmarks[12] : rShoulder;
+
+        const dx = Math.abs(sL.x - sR.x);
+        const dz = Math.abs((sL.z || 0) - (sR.z || 0));
+        const dy = Math.abs(sL.y - sR.y);
+
+        const rawYaw = Math.atan2(dz, Math.max(dx, 0.001)) * (180 / Math.PI);
+        const horizWidth3D = Math.hypot(dx, dz);
+        const rawRoll = Math.atan2(dy, Math.max(horizWidth3D, 0.001)) * (180 / Math.PI);
+
+        currentMetrics.yawDeg = (currentMetrics.yawDeg * 0.75) + (rawYaw * 0.25);
+        currentMetrics.rollDeg = (currentMetrics.rollDeg * 0.75) + (rawRoll * 0.25);
+
+        const targetYaw = selectedPlane === 'scapular' ? SCAPULAR_PLANE_YAW_DEG : 0;
+        const yawError = Math.abs(currentMetrics.yawDeg - targetYaw);
+        const isYawAligned = yawError <= YAW_TOLERANCE_DEG;
+
+        // Actualizar HUD del Giroscopio Virtual
+        const roundedYaw = Math.round(currentMetrics.yawDeg);
+        const roundedRoll = Math.round(currentMetrics.rollDeg);
+
+        document.getElementById('yawAngleDisplay').innerText = `${roundedYaw}°`;
+        document.getElementById('hudYawVal').innerText = `${roundedYaw}°`;
+        document.getElementById('hudRollVal').innerText = `${roundedRoll}°`;
+
+        const yawBadge = document.getElementById('yawAlignmentBadge');
+        const hudYawDot = document.getElementById('hudYawDot');
+
+        if (isYawAligned) {
+            yawBadge.innerText = 'Plano Alineado';
+            yawBadge.className = 'bg-emerald-100 text-emerald-700 text-[10px] font-bold px-2 py-0.5 rounded-full border border-emerald-200';
+            hudYawDot.className = 'w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_6px_#34d399]';
+        } else {
+            yawBadge.innerText = `Ajustar (${roundedYaw}° / ${targetYaw}°)`;
+            yawBadge.className = 'bg-amber-100 text-amber-700 text-[10px] font-bold px-2 py-0.5 rounded-full border border-amber-200';
+            hudYawDot.className = 'w-2 h-2 rounded-full bg-amber-400';
+        }
+
+        return {
+            yawDeg: currentMetrics.yawDeg,
+            rollDeg: currentMetrics.rollDeg,
+            yawError,
+            isYawAligned
+        };
+    }
+
+    // Descomposición Cinemática del Ritmo Escapulohumeral (Relación 2:1 por fases)
+    function calculateScapulohumeralDecomposition(rom) {
+        if (rom <= 0) {
+            return { gh: 0, st: 0, phase: 'Sin Inicio (0°)' };
+        }
+        if (rom <= 60) {
+            return {
+                gh: rom,
+                st: 0,
+                phase: 'Fase 1 (0°-60°): Glenohumeral'
+            };
+        }
+        if (rom <= 120) {
+            const extra = rom - 60;
+            return {
+                gh: 60 + Math.round(extra * (2 / 3)),
+                st: Math.round(extra * (1 / 3)),
+                phase: 'Fase 2 (60°-120°): Ritmo 2:1'
+            };
+        }
+        const bounded = Math.min(rom, 180);
+        const extra = bounded - 60;
+        return {
+            gh: 60 + Math.round(extra * (2 / 3)),
+            st: Math.round(extra * (1 / 3)),
+            phase: 'Fase 3 (120°-180°): Límite Axial'
+        };
+    }
+
+    // Registra punto de trayectoria del dedo índice y calcula desviación angular direccional
+    function recordFingerTrajectoryPoint(indexLandmark) {
+        if (!indexLandmark || (indexLandmark.visibility !== undefined && indexLandmark.visibility < 0.45)) {
+            return;
+        }
+
+        const traj = currentMetrics.fingerTrajectory;
+        const pt = { x: indexLandmark.x, y: indexLandmark.y, angleDiff: 0 };
+
+        if (traj.length > 0) {
+            const prev = traj[traj.length - 1];
+            const dist = Math.hypot(pt.x - prev.x, pt.y - prev.y);
+            // Filtro de reposo para evitar ruido microscópico cuando la mano está quieta
+            if (dist < 0.004) return;
+
+            if (traj.length >= 2) {
+                const prev2 = traj[traj.length - 2];
+                const v1x = prev.x - prev2.x;
+                const v1y = prev.y - prev2.y;
+                const v2x = pt.x - prev.x;
+                const v2y = pt.y - prev.y;
+
+                const mag1 = Math.hypot(v1x, v1y);
+                const mag2 = Math.hypot(v2x, v2y);
+
+                if (mag1 > 0 && mag2 > 0) {
+                    const cosTheta = Math.max(-1, Math.min(1, (v1x * v2x + v1y * v2y) / (mag1 * mag2)));
+                    pt.angleDiff = Math.acos(cosTheta) * (180 / Math.PI);
+                }
+            }
+        }
+
+        traj.push(pt);
+        if (traj.length > 600) {
+            traj.shift();
+        }
+
+        if (traj.length > 2) {
+            const sumAngles = traj.slice(2).reduce((acc, p) => acc + p.angleDiff, 0);
+            const avgAngle = sumAngles / (traj.length - 2);
+            currentMetrics.pathVariation = Math.min(100, Math.round((avgAngle / 45) * 100));
+            document.getElementById('metricPathVariation').innerText = `${currentMetrics.pathVariation}%`;
+        }
+    }
+
+    // Dibuja la trayectoria codificada por color del dedo índice
+    function drawFingerTrajectory(ctx, trajectory) {
+        if (!trajectory || trajectory.length < 2) return;
+        const w = canvasElement.width;
+        const h = canvasElement.height;
+
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = 4;
+
+        for (let i = 1; i < trajectory.length; i++) {
+            const p0 = trajectory[i - 1];
+            const p1 = trajectory[i];
+            const diff = p1.angleDiff || 0;
+
+            if (diff <= 14) {
+                ctx.strokeStyle = '#06b6d4'; // Cian: fluido
+            } else if (diff <= 28) {
+                ctx.strokeStyle = '#f59e0b'; // Ámbar: variación leve
+            } else {
+                ctx.strokeStyle = '#ef4444'; // Rojo: irregular / temblor
+            }
+
+            ctx.beginPath();
+            ctx.moveTo(p0.x * w, p0.y * h);
+            ctx.lineTo(p1.x * w, p1.y * h);
+            ctx.stroke();
+
+            // Puntos blancos de muestreo cada 3 puntos para apreciar velocidad
+            if (i % 3 === 0) {
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+                ctx.beginPath();
+                ctx.arc(p1.x * w, p1.y * h, 2, 0, 2 * Math.PI);
+                ctx.fill();
+            }
+        }
+        ctx.restore();
+    }
+
+    // Dibuja un marcador de precisión sobre el punto del dedo índice fijado
+    function drawIndexFingertipMarker(ctx, landmark) {
+        if (!landmark || (landmark.visibility !== undefined && landmark.visibility < 0.45)) return;
+        const x = landmark.x * canvasElement.width;
+        const y = landmark.y * canvasElement.height;
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(x, y, 10, 0, 2 * Math.PI);
+        ctx.fillStyle = 'rgba(6, 182, 212, 0.25)';
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(x, y, 5, 0, 2 * Math.PI);
+        ctx.fillStyle = '#06b6d4';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    // Dibuja el punto de referencia fijado mediante puntero en la pantalla de video
+    function drawPinnedPoint(ctx, pt) {
+        const x = pt.x * canvasElement.width;
+        const y = pt.y * canvasElement.height;
+
+        ctx.save();
+
+        // Halo exterior semitransparente
+        ctx.beginPath();
+        ctx.arc(x, y, 18, 0, 2 * Math.PI);
+        ctx.fillStyle = 'rgba(244, 63, 94, 0.22)';
+        ctx.fill();
+
+        // Anillo principal
+        ctx.beginPath();
+        ctx.arc(x, y, 12, 0, 2 * Math.PI);
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = '#f43f5e';
+        ctx.stroke();
+
+        // Cruz de puntería
+        ctx.beginPath();
+        ctx.moveTo(x - 18, y);
+        ctx.lineTo(x + 18, y);
+        ctx.moveTo(x, y - 18);
+        ctx.lineTo(x, y + 18);
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+        ctx.stroke();
+
+        // Punto central
+        ctx.beginPath();
+        ctx.arc(x, y, 4, 0, 2 * Math.PI);
+        ctx.fillStyle = '#f43f5e';
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+
+        // Etiqueta compacta REF
+        ctx.font = 'bold 10px Inter, sans-serif';
+        const label = 'REF';
+        const textWidth = ctx.measureText(label).width;
+        ctx.fillStyle = 'rgba(244, 63, 94, 0.9)';
+        ctx.beginPath();
+        if (ctx.roundRect) {
+            ctx.roundRect(x + 14, y - 18, textWidth + 10, 16, 4);
+        } else {
+            ctx.rect(x + 14, y - 18, textWidth + 10, 16);
+        }
+        ctx.fill();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(label, x + 19, y - 6);
+
+        ctx.restore();
+    }
+
+    // Dibuja el valor angular in-vivo cerca del hombro evaluado (en coordenadas de pantalla sin invertir)
+    function drawRomLabelUnmirrored(ctx, shoulderLandmark, angleVal) {
+        const screenX = (1 - shoulderLandmark.x) * canvasElement.width;
+        const screenY = shoulderLandmark.y * canvasElement.height;
+        const offsetX = selectedSide === 'right' ? 16 : -64;
+
+        ctx.save();
+        ctx.font = 'bold 16px Inter, sans-serif';
+        const text = `${angleVal}°`;
+        const textW = ctx.measureText(text).width;
+
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+        ctx.beginPath();
+        if (ctx.roundRect) {
+            ctx.roundRect(screenX + offsetX - 6, screenY - 18, textW + 12, 24, 6);
+        } else {
+            ctx.rect(screenX + offsetX - 6, screenY - 18, textW + 12, 24);
+        }
+        ctx.fill();
+
+        ctx.fillStyle = '#34d399';
+        ctx.fillText(text, screenX + offsetX, screenY - 1);
+        ctx.restore();
+    }
+
+    // Callback principal de MediaPipe Pose
+    function onResults(results) {
+        // Actualizar FPS
+        frameCount++;
+        const now = performance.now();
+        if (now - lastFPSCalcTime >= 1000) {
+            document.getElementById('fpsCounter').innerText = `${frameCount} FPS`;
+            frameCount = 0;
+            lastFPSCalcTime = now;
+        }
+
+        canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+
+        if (!results.poseLandmarks) {
+            canvasCtx.save();
+            canvasCtx.translate(canvasElement.width, 0);
+            canvasCtx.scale(-1, 1);
+            canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+            canvasCtx.restore();
+            if (pinnedPoint) {
+                drawPinnedPoint(canvasCtx, pinnedPoint);
+            }
+            return;
+        }
+
+        document.getElementById('cameraLoading').style.display = 'none';
+
+        const landmarks = results.poseLandmarks;
+        const lShoulder = landmarks[11];
+        const rShoulder = landmarks[12];
+        const lHip = landmarks[23];
+        const rHip = landmarks[24];
+
+        // Selección de articulaciones según lateralidad
+        const activeShoulder = selectedSide === 'right' ? rShoulder : lShoulder;
+        const activeHip = selectedSide === 'right' ? rHip : lHip;
+        const activeElbow = selectedSide === 'right' ? landmarks[14] : landmarks[13];
+        const activeIndex = selectedSide === 'right' ? landmarks[20] : landmarks[19];
+
+        // Evaluar Giroscopio Virtual 3D
+        const gyro = evaluateTrunkGyroscope(lShoulder, rShoulder, results.poseWorldLandmarks);
+
+        // Renderizado en Modo Espejo
+        canvasCtx.save();
+        canvasCtx.translate(canvasElement.width, 0);
+        canvasCtx.scale(-1, 1);
+        canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+
+        drawConnectors(canvasCtx, landmarks, POSE_CONNECTIONS, { color: 'rgba(255,255,255,0.35)', lineWidth: 2 });
+        drawLandmarks(canvasCtx, [lShoulder, rShoulder, lHip, rHip], { color: '#64748b', lineWidth: 1, radius: 3 });
+        drawLandmarks(canvasCtx, [activeShoulder, activeHip, activeElbow], { color: '#2563eb', lineWidth: 2, radius: 5 });
+
+        drawIndexFingertipMarker(canvasCtx, activeIndex);
+
+        if (showTrajectory && currentMetrics.fingerTrajectory.length > 1) {
+            drawFingerTrajectory(canvasCtx, currentMetrics.fingerTrajectory);
+        }
+
+        canvasCtx.restore();
+
+        // Dibujar punto de referencia fijado por puntero en coordenadas reales de pantalla
+        if (pinnedPoint) {
+            drawPinnedPoint(canvasCtx, pinnedPoint);
+        }
+
+        // 1. FASE DE CALIBRACIÓN
+        if (!isCalibrated) {
+            const torsoVisible = lShoulder.visibility > 0.6 && rShoulder.visibility > 0.6 &&
+                                 lHip.visibility > 0.6 && rHip.visibility > 0.6;
+
+            if (torsoVisible && gyro.isYawAligned) {
+                calibrationFrames++;
+                const progress = Math.min(100, (calibrationFrames / requiredCalibrationFrames) * 100);
+                document.getElementById('calibProgress').style.width = `${progress}%`;
+                document.getElementById('calibStatusText').innerText = `Calibrando postura... ${Math.round(progress)}%`;
+
+                if (progress >= 100) {
+                    isCalibrated = true;
+                    document.getElementById('calibrationModal').classList.add('opacity-0', 'pointer-events-none');
+                    btnRecord.disabled = false;
+                }
+            } else {
+                calibrationFrames = Math.max(0, calibrationFrames - 2);
+                document.getElementById('calibProgress').style.width = `${(calibrationFrames / requiredCalibrationFrames) * 100}%`;
+                if (!torsoVisible) {
+                    document.getElementById('calibStatusText').innerText = 'Ubique su torso completo frente a la cámara...';
+                } else {
+                    const targetYaw = selectedPlane === 'scapular' ? SCAPULAR_PLANE_YAW_DEG : 0;
+                    document.getElementById('calibStatusText').innerText = `Ajuste rotación de tronco a ${targetYaw}° (Actual: ${Math.round(gyro.yawDeg)}°)`;
+                }
+            }
+            return;
+        }
+
+        // 2. FASE DE EVALUACIÓN
+        if (isRecording) {
+            let rawAngle = calculateAngle(activeHip, activeShoulder, activeElbow);
+
+            // Corrección de proyección residual si hay leve desviación angular en el plano
+            if (gyro.yawError > 0 && gyro.yawError <= 25) {
+                const cosFactor = Math.max(0.88, Math.cos(gyro.yawError * (Math.PI / 180)));
+                rawAngle = Math.min(180, rawAngle / cosFactor);
+            }
+
+            currentMetrics.rom = Math.round(rawAngle);
+            if (currentMetrics.rom > currentMetrics.maxRom) {
+                currentMetrics.maxRom = currentMetrics.rom;
+            }
+
+            // Registrar muestra de Yaw durante evaluación
+            currentMetrics.yawSamples.push(gyro.yawDeg);
+
+            // Descomposición escapulohumeral en tiempo real
+            const decomp = calculateScapulohumeralDecomposition(currentMetrics.rom);
+            currentMetrics.gh = decomp.gh;
+            currentMetrics.st = decomp.st;
+            if (decomp.gh > currentMetrics.maxGh) currentMetrics.maxGh = decomp.gh;
+            if (decomp.st > currentMetrics.maxSt) currentMetrics.maxSt = decomp.st;
+
+            // Trazado del dedo índice
+            recordFingerTrajectoryPoint(activeIndex);
+
+            // Velocidad angular y suavidad (Inv. Jerk)
+            if (lastAngle !== null && lastTime !== null) {
+                const dt = (now - lastTime) / 1000;
+                if (dt > 0) {
+                    const instVel = Math.abs((currentMetrics.rom - lastAngle) / dt);
+                    const smoothedVel = currentMetrics.velocities.length > 0
+                        ? (currentMetrics.velocities[currentMetrics.velocities.length - 1] * 0.7) + (instVel * 0.3)
+                        : instVel;
+
+                    currentMetrics.velocities.push(smoothedVel);
+                    if (smoothedVel > currentMetrics.maxVelocity) {
+                        currentMetrics.maxVelocity = smoothedVel;
+                    }
+
+                    if (currentMetrics.velocities.length > 10) {
+                        const recent = currentMetrics.velocities.slice(-10);
+                        const mean = recent.reduce((a, b) => a + b, 0) / 10;
+                        const variance = recent.reduce((a, b) => a + Math.pow(b - mean, 2), 0) / 10;
+                        currentMetrics.smoothness = Math.max(0, 100 - (variance / 50));
+                    }
+                }
+            }
+            lastAngle = currentMetrics.rom;
+            lastTime = now;
+
+            // Control de Compensación Lateral de Tronco (Umbral 12° + Ventana de Gracia 2.0s)
+            const alertDiv = document.getElementById('compensationAlert');
+            const alertTitle = document.getElementById('compAlertTitle');
+            const alertDesc = document.getElementById('compAlertDesc');
+            const alertBadge = document.getElementById('compAlertBadge');
+            const alertProgress = document.getElementById('compAlertProgressBar');
+
+            if (gyro.rollDeg > TRUNK_TILT_THRESHOLD_DEG) {
+                if (compensationStartTime === null) {
+                    compensationStartTime = now;
+                }
+                const elapsed = now - compensationStartTime;
+                alertDiv.classList.remove('opacity-0');
+
+                if (elapsed < COMPENSATION_GRACE_PERIOD_MS) {
+                    const remainingSec = ((COMPENSATION_GRACE_PERIOD_MS - elapsed) / 1000).toFixed(1);
+                    const pct = Math.min(100, (elapsed / COMPENSATION_GRACE_PERIOD_MS) * 100);
+                    alertDiv.className = 'absolute top-4 left-4 right-4 bg-amber-500/95 backdrop-blur-sm text-white px-4 py-2.5 rounded-xl shadow-lg flex flex-col gap-1.5 opacity-100 transition-opacity duration-200 z-10 border border-amber-300 pointer-events-none';
+                    alertTitle.innerText = 'Alinee su tronco';
+                    alertDesc.innerText = 'Inclinación lateral superior a 12°. Ajuste su postura.';
+                    alertBadge.innerText = `${remainingSec}s`;
+                    alertProgress.style.width = `${pct}%`;
+                } else {
+                    currentMetrics.compensationFlagged = true;
+                    alertDiv.className = 'absolute top-4 left-4 right-4 bg-red-600/95 backdrop-blur-sm text-white px-4 py-2.5 rounded-xl shadow-lg flex flex-col gap-1.5 opacity-100 transition-opacity duration-200 z-10 border border-red-300 pointer-events-none';
+                    alertTitle.innerText = 'Compensación de Tronco Registrada';
+                    alertDesc.innerText = 'Inclinación > 12° sostenida por más de 2.0s (Penalización ISB).';
+                    alertBadge.innerText = 'REGISTRADA';
+                    alertProgress.style.width = '100%';
+                    wrapper.classList.add('compensation-alert');
+                }
+            } else {
+                compensationStartTime = null;
+                alertDiv.classList.add('opacity-0');
+                alertProgress.style.width = '0%';
+                wrapper.classList.remove('compensation-alert');
+            }
+
+            // Etiqueta angular in-vivo
+            drawRomLabelUnmirrored(canvasCtx, activeShoulder, currentMetrics.rom);
+
+            // Actualizar paneles
+            updateDashboard();
+        }
+    }
+
+    function updateDashboard() {
+        document.getElementById('metricRom').innerText = currentMetrics.maxRom;
+        document.getElementById('metricVel').innerText = Math.round(currentMetrics.maxVelocity);
+        document.getElementById('metricJerk').innerText = Math.round(currentMetrics.smoothness);
+
+        // Descomposición Articular Escapulohumeral
+        const decomp = calculateScapulohumeralDecomposition(currentMetrics.rom);
+        document.getElementById('ghDegrees').innerText = `${decomp.gh}°`;
+        document.getElementById('stDegrees').innerText = `${decomp.st}°`;
+        document.getElementById('ghMaxDegrees').innerText = `${currentMetrics.maxGh}°`;
+        document.getElementById('stMaxDegrees').innerText = `${currentMetrics.maxSt}°`;
+        document.getElementById('phaseBadge').innerText = decomp.phase;
+
+        const totalDecomp = decomp.gh + decomp.st;
+        if (totalDecomp > 0) {
+            document.getElementById('ghBar').style.width = `${(decomp.gh / totalDecomp) * 100}%`;
+            document.getElementById('stBar').style.width = `${(decomp.st / totalDecomp) * 100}%`;
+        } else {
+            document.getElementById('ghBar').style.width = '50%';
+            document.getElementById('stBar').style.width = '50%';
+        }
+
+        // Tarjeta Umbral Funcional AVD (130°)
+        const adlCard = document.getElementById('adlCard');
+        const adlIconBg = document.getElementById('adlIconBg');
+        const adlStatusText = document.getElementById('adlStatusText');
+        const adlBadge = document.getElementById('adlBadge');
+
+        if (currentMetrics.maxRom >= ADL_FUNCTIONAL_THRESHOLD) {
+            adlCard.className = 'bg-emerald-50/70 p-4 rounded-2xl shadow-sm border border-emerald-200 flex items-center justify-between gap-3';
+            adlIconBg.className = 'w-10 h-10 rounded-xl bg-emerald-100 text-emerald-600 flex items-center justify-center text-lg flex-shrink-0';
+            adlBadge.innerText = 'Cumple AVD (≥130°)';
+            adlBadge.className = 'bg-emerald-600 text-white text-[10px] font-bold px-2.5 py-1 rounded-full shadow-sm text-center whitespace-nowrap';
+
+            if (currentMetrics.maxRom >= targetNormRom) {
+                adlStatusText.innerText = `Alcanza 100% funcional AVD y norma etaria (${targetNormRom.toFixed(1)}°).`;
+            } else {
+                adlStatusText.innerText = `100% funcional AVD logrado, con restricción leve respecto a norma etaria (${targetNormRom.toFixed(1)}°).`;
+            }
+        } else if (currentMetrics.maxRom > 0) {
+            const diffAdl = Math.round(ADL_FUNCTIONAL_THRESHOLD - currentMetrics.maxRom);
+            adlCard.className = 'bg-amber-50/60 p-4 rounded-2xl shadow-sm border border-amber-200 flex items-center justify-between gap-3';
+            adlIconBg.className = 'w-10 h-10 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center text-lg flex-shrink-0';
+            adlBadge.innerText = `Déficit AVD (-${diffAdl}°)`;
+            adlBadge.className = 'bg-amber-100 text-amber-800 text-[10px] font-bold px-2.5 py-1 rounded-full border border-amber-300 text-center whitespace-nowrap';
+
+            if (currentMetrics.maxRom >= targetNormRom) {
+                adlStatusText.innerText = `Asintomático para su edad (${targetNormRom.toFixed(1)}°), pero por debajo del umbral AVD (130°).`;
+            } else {
+                adlStatusText.innerText = `Faltan ${diffAdl}° para alcanzar el umbral funcional cotidiano de 130°.`;
+            }
+        } else {
+            adlCard.className = 'bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex items-center justify-between gap-3';
+            adlIconBg.className = 'w-10 h-10 rounded-xl bg-slate-100 text-slate-400 flex items-center justify-center text-lg flex-shrink-0';
+            adlStatusText.innerText = 'Mínimo 130° para considerar función cotidiana al 100%.';
+            adlBadge.innerText = 'No alcanzado';
+            adlBadge.className = 'bg-slate-100 text-slate-500 text-[10px] font-bold px-2.5 py-1 rounded-full border border-slate-200 text-center whitespace-nowrap';
+        }
+
+        // Cálculo del Índice de Salud Biomecánica (ISB) con tope 100% ROM en 130° (AVD)
+        const scoreRomIsb = Math.min((currentMetrics.maxRom / ADL_FUNCTIONAL_THRESHOLD) * 100, 100);
+        const scoreVel = Math.min((currentMetrics.maxVelocity / 90) * 100, 100);
+        const scoreSmooth = currentMetrics.smoothness;
+
+        let isb = (scoreRomIsb * 0.5) + (scoreVel * 0.3) + (scoreSmooth * 0.2);
+        if (currentMetrics.compensationFlagged) isb -= 15;
+        isb = Math.max(0, Math.round(isb));
+
+        currentMetrics.isb = isb;
+        document.getElementById('isbScore').innerText = isb;
+
+        // Semáforo de Triaje
+        const tlText = document.getElementById('tlText');
+        const tlIndicator = document.getElementById('tlIndicator');
+        const isbEl = document.getElementById('isbScore');
+
+        if (currentMetrics.maxRom === 0) {
+            tlText.innerText = 'Esperando Evaluación';
+            tlIndicator.className = 'w-2.5 h-2.5 rounded-full bg-slate-300';
+            isbEl.className = 'text-5xl sm:text-6xl font-black tracking-tighter text-slate-800 transition-colors duration-500';
+        } else if (isb >= 80) {
+            tlText.innerText = 'Verde: Funcional AVD / Prioridad Baja';
+            tlIndicator.className = 'w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-[0_0_8px_#10b981]';
+            isbEl.className = 'text-5xl sm:text-6xl font-black tracking-tighter text-emerald-600 transition-colors duration-500';
+        } else if (isb >= 50) {
+            tlText.innerText = 'Amarillo: Restricción Moderada';
+            tlIndicator.className = 'w-2.5 h-2.5 rounded-full bg-amber-500 shadow-[0_0_8px_#f59e0b]';
+            isbEl.className = 'text-5xl sm:text-6xl font-black tracking-tighter text-amber-600 transition-colors duration-500';
+        } else {
+            tlText.innerText = 'Rojo: Restricción Severa / Sospecha';
+            tlIndicator.className = 'w-2.5 h-2.5 rounded-full bg-red-500 shadow-[0_0_8px_#ef4444]';
+            isbEl.className = 'text-5xl sm:text-6xl font-black tracking-tighter text-red-600 transition-colors duration-500';
+        }
+
+        // Radar Chart (compara ROM total contra norma de cohorte)
+        const scoreRomCohort = Math.min((currentMetrics.maxRom / targetNormRom) * 100, 100);
+        radarChart.data.datasets[0].data = [scoreRomCohort, scoreVel, scoreSmooth];
+        const radarColor = currentMetrics.maxRom === 0 ? '37, 99, 235' : (isb >= 80 ? '16, 185, 129' : (isb >= 50 ? '245, 158, 11' : '239, 68, 68'));
+        radarChart.data.datasets[0].backgroundColor = `rgba(${radarColor}, 0.2)`;
+        radarChart.data.datasets[0].borderColor = `rgb(${radarColor})`;
+        radarChart.data.datasets[0].pointBackgroundColor = `rgb(${radarColor})`;
+        radarChart.update();
+    }
+
+    // Controles de Evaluación
+    btnRecord.addEventListener('click', () => {
+        isRecording = !isRecording;
+        if (isRecording) {
+            btnRecord.innerHTML = '<i class="fas fa-stop-circle text-lg sm:text-xl text-red-200"></i> Detener Evaluación';
+            btnRecord.classList.replace('bg-blue-600', 'bg-red-600');
+            btnRecord.classList.replace('hover:bg-blue-700', 'hover:bg-red-700');
+            btnGenReport.classList.add('hidden');
+            wrapper.classList.add('border-red-500');
+            wrapper.classList.remove('border-slate-800');
+        } else {
+            btnRecord.innerHTML = '<i class="fas fa-play-circle text-lg sm:text-xl"></i> Reanudar Evaluación';
+            btnRecord.classList.replace('bg-red-600', 'bg-blue-600');
+            btnRecord.classList.replace('hover:bg-red-700', 'hover:bg-blue-700');
+            wrapper.classList.remove('border-red-500', 'compensation-alert');
+            wrapper.classList.add('border-slate-800');
+            document.getElementById('compensationAlert').classList.add('opacity-0');
+            compensationStartTime = null;
+
+            if (currentMetrics.maxRom > 0) {
+                btnGenReport.classList.remove('hidden');
+            }
+        }
+    });
+
+    btnReset.addEventListener('click', () => {
+        if (isRecording) btnRecord.click();
+        currentMetrics = {
+            rom: 0,
+            maxRom: 0,
+            gh: 0,
+            maxGh: 0,
+            st: 0,
+            maxSt: 0,
+            velocities: [],
+            maxVelocity: 0,
+            smoothness: 100,
+            isb: 0,
+            compensationFlagged: false,
+            yawDeg: 0,
+            rollDeg: 0,
+            yawSamples: [],
+            fingerTrajectory: [],
+            pathVariation: 0
+        };
+        lastAngle = null;
+        lastTime = null;
+        compensationStartTime = null;
+        document.getElementById('metricPathVariation').innerText = '0%';
+        updateDashboard();
+        btnGenReport.classList.add('hidden');
+    });
+
+    btnSkipCalib.addEventListener('click', () => {
+        isCalibrated = true;
+        document.getElementById('calibrationModal').classList.add('opacity-0', 'pointer-events-none');
+        btnRecord.disabled = false;
+    });
+
+    // Generador de Ficha Clínica PDF
+    btnGenReport.addEventListener('click', () => {
+        const today = new Date();
+        const sideText = selectedSide === 'right' ? 'Derecho' : 'Izquierdo';
+        const genderText = selectedGender === 'male' ? 'Masculino' : 'Femenino';
+        const isScapular = selectedPlane === 'scapular';
+        const planeText = isScapular ? 'Plano Escapular (30°)' : 'Plano Frontal (0°)';
+        const targetYaw = isScapular ? SCAPULAR_PLANE_YAW_DEG : 0;
+
+        document.getElementById('pdfDate').innerText = `${today.toLocaleDateString()} ${today.toLocaleTimeString()}`;
+        document.getElementById('pdfPlane').innerText = planeText;
+        document.getElementById('pdfSide').innerText = sideText;
+        document.getElementById('pdfAgeGroup').innerText = `${selectedAgeGroup} años`;
+        document.getElementById('pdfGender').innerText = genderText;
+        document.getElementById('pdfNormativeExp').innerText = `${targetNormRom.toFixed(1)}°`;
+
+        document.getElementById('pdfIsb').innerText = `${currentMetrics.isb}/100`;
+        document.getElementById('pdfRom').innerText = `${currentMetrics.maxRom}°`;
+        document.getElementById('pdfRomRef').innerText = `Expectativa Cohorte: ${targetNormRom.toFixed(1)}°`;
+
+        const meetsAdl = currentMetrics.maxRom >= ADL_FUNCTIONAL_THRESHOLD;
+        document.getElementById('pdfAdlStatus').innerHTML = meetsAdl
+            ? '<span style="color:#059669; font-weight:bold;">Funcional (≥ 130°)</span>'
+            : `<span style="color:#d97706; font-weight:bold;">Déficit Funcional (${currentMetrics.maxRom}° / 130°)</span>`;
+
+        document.getElementById('pdfVel').innerText = `${Math.round(currentMetrics.maxVelocity)} °/s`;
+        document.getElementById('pdfJerk').innerText = `${Math.round(currentMetrics.smoothness)}%`;
+        document.getElementById('pdfPathVar').innerText = `${currentMetrics.pathVariation}%`;
+
+        const avgYaw = currentMetrics.yawSamples.length > 0
+            ? Math.round(currentMetrics.yawSamples.reduce((a, b) => a + b, 0) / currentMetrics.yawSamples.length)
+            : Math.round(currentMetrics.yawDeg);
+        document.getElementById('pdfYawSummary').innerText = `${avgYaw}° (${isScapular ? 'Escapular' : 'Frontal'})`;
+        document.getElementById('pdfYawRef').innerText = `Objetivo: ${targetYaw}° ± ${YAW_TOLERANCE_DEG}°`;
+
+        document.getElementById('pdfComp').innerHTML = currentMetrics.compensationFlagged
+            ? '<span style="color:#ef4444; font-weight:bold;">Positiva (>12° sostenida >2s)</span>'
+            : '<span style="color:#10b981; font-weight:bold;">Ausente / Controlada</span>';
+
+        // Ritmo Escapulohumeral
+        const maxDecomp = calculateScapulohumeralDecomposition(currentMetrics.maxRom);
+        document.getElementById('pdfGhDeg').innerText = `${currentMetrics.maxGh}°`;
+        document.getElementById('pdfStDeg').innerText = `${currentMetrics.maxSt}°`;
+        document.getElementById('pdfPhaseName').innerText = maxDecomp.phase;
+
+        // Interpretación Clínica Diferencial
+        const isb = currentMetrics.isb;
+        const meetsCohort = currentMetrics.maxRom >= targetNormRom;
+        let praf = '';
+        let prafColor = '#2563eb';
+
+        if (meetsAdl && meetsCohort && isb >= 80) {
+            prafColor = '#10b981';
+            praf = `<b>Perfil Funcional AVD e Ideal Anatómico (Semáforo Verde):</b> El paciente alcanza ${currentMetrics.maxRom}° de abducción en ${planeText.toLowerCase()}, cumpliendo tanto el umbral funcional cotidiano (≥130°) como la expectativa normativa de su grupo etario (${targetNormRom.toFixed(1)}°). El ritmo escapulohumeral (GH: ${currentMetrics.maxGh}°, ET: ${currentMetrics.maxSt}°) y el control de trayectoria (variación: ${currentMetrics.pathVariation}%) demuestran una mecánica glenohumeral competente.`;
+        } else if (meetsAdl && !meetsCohort) {
+            prafColor = '#0284c7';
+            praf = `<b>Perfil Funcional AVD con Restricción Anatómica Relativa:</b> El paciente logra ${currentMetrics.maxRom}° de abducción, alcanzando el 100% de autonomía para actividades de la vida diaria (≥130°), pero situándose por debajo de la norma esperada para su cohorte etaria (${targetNormRom.toFixed(1)}°). Aporte GH máximo: ${currentMetrics.maxGh}°, ET máximo: ${currentMetrics.maxSt}°. Se sugiere trabajo de movilidad terminal para recuperar reserva articular.`;
+        } else if (!meetsAdl && meetsCohort) {
+            prafColor = '#f59e0b';
+            praf = `<b>Perfil Asintomático para la Edad pero No Funcional AVD:</b> El paciente registra ${currentMetrics.maxRom}°, valor acorde a la norma fisiológica de su grupo etario (${targetNormRom.toFixed(1)}°), pero insuficiente para alcanzar el umbral funcional cotidiano de 130°. Se recomienda entrenamiento funcional adaptativo.`;
+        } else {
+            prafColor = isb >= 50 ? '#f59e0b' : '#ef4444';
+            praf = `<b>Déficit Funcional AVD y Restricción Articular (${isb >= 50 ? 'Semáforo Amarillo' : 'Semáforo Rojo'}):</b> El arco máximo de abducción del hombro ${sideText.toLowerCase()} fue de ${currentMetrics.maxRom}° (por debajo del umbral AVD de 130° y de la norma etaria de ${targetNormRom.toFixed(1)}°). Desglose articular: GH ${currentMetrics.maxGh}° / ET ${currentMetrics.maxSt}°. ${currentMetrics.compensationFlagged ? 'Se registró compensación lateral de tronco (>12° sostenida >2s).' : ''} Prioridad kinesiológica para rehabilitación del complejo del manguito rotador.`;
+        }
+
+        const box = document.getElementById('pdfInterpretationBox');
+        box.innerHTML = `<p style="margin:0;">${praf}</p>`;
+        box.style.borderLeftColor = prafColor;
+
+        const element = document.getElementById('pdf-content');
+        element.parentElement.style.display = 'block';
+
+        const opt = {
+            margin: 0,
+            filename: `Triage_Kinesico_V4_${today.getTime()}.pdf`,
+            image: { type: 'jpeg', quality: 0.98 },
+            html2canvas: { scale: 2, useCORS: true },
+            jsPDF: { unit: 'in', format: 'letter', orientation: 'portrait' }
+        };
+
+        const originalBtnText = btnGenReport.innerHTML;
+        btnGenReport.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Generando...';
+        btnGenReport.disabled = true;
+
+        html2pdf().set(opt).from(element).save().then(() => {
+            btnGenReport.innerHTML = originalBtnText;
+            btnGenReport.disabled = false;
+            element.parentElement.style.display = 'none';
+        });
+    });
+
+    // Inicialización de MediaPipe Pose y Cámara
+    resizeCanvas();
+    syncNormativeTarget(true);
+
+    const pose = new Pose({
+        locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`
+    });
+
+    pose.setOptions({
+        modelComplexity: 1,
+        smoothLandmarks: true,
+        enableSegmentation: false,
+        smoothSegmentation: false,
+        minDetectionConfidence: 0.6,
+        minTrackingConfidence: 0.6
+    });
+
+    pose.onResults(onResults);
+
+    let cameraInstance = null;
+
+    function initCamera() {
+        if (cameraInstance) return;
+
+        cameraInstance = new Camera(videoElement, {
+            onFrame: async () => {
+                await pose.send({ image: videoElement });
+            },
+            width: 1280,
+            height: 720,
+            facingMode: 'user'
+        });
+
+        cameraInstance.start().then(() => {
+            document.getElementById('calibStatusText').innerText = 'Cámara activa. Ubíquese a 1.5 metros.';
+            btnRequestCam.classList.add('hidden');
+        }).catch((err) => {
+            console.error('Error accediendo a la cámara:', err);
+            document.getElementById('calibStatusText').innerText = 'Presione el botón para permitir acceso a la cámara.';
+            document.getElementById('calibStatusText').classList.replace('text-blue-600', 'text-amber-600');
+            btnRequestCam.classList.remove('hidden');
+        });
+    }
+
+    btnRequestCam.addEventListener('click', () => {
+        if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+            navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } } })
+                .then((stream) => {
+                    videoElement.srcObject = stream;
+                    videoElement.play();
+                    initCamera();
+                })
+                .catch(() => {
+                    alert('No se pudo obtener acceso a la cámara. Verifique los permisos en su navegador.');
+                });
+        }
+    });
+
+    window.addEventListener('load', () => {
+        initCamera();
+    });
+</script>
+</body>
+</html>
